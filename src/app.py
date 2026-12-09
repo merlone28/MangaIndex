@@ -64,6 +64,7 @@ class App:
         self.refreshing = False
         self.preview_refresh = None
         self.filter_job = None
+        self.metadata_preference = None
         self.theme = system_theme()
         self.palette = PALETTES[self.theme]
         self.skins = {}
@@ -86,7 +87,7 @@ class App:
         style.configure(".", font=(FONT, 10), background=palette.background, foreground=palette.text)
         style.configure("TFrame", background=palette.background)
         style.configure("Panel.TFrame", background=palette.panel)
-        style.configure("Card.TFrame", background=palette.panel, relief="solid", borderwidth=1,
+        style.configure("Card.TFrame", background=palette.background, relief="solid", borderwidth=1,
                         bordercolor=palette.line, lightcolor=palette.line, darkcolor=palette.line)
         style.configure("Divider.TFrame", background=palette.line)
         style.configure("TPanedwindow", background=palette.background, sashwidth=12)
@@ -98,6 +99,8 @@ class App:
         style.configure("Title.TLabel", font=(FONT, 20, "bold"))
         style.configure("Welcome.TLabel", font=(FONT, 29, "bold"))
         style.configure("Section.TLabel", font=(FONT, 14, "bold"), background=palette.panel)
+        style.configure("Workspace.TLabel", font=(FONT, 20, "bold"))
+        style.configure("CardTitle.TLabel", font=(FONT, 13, "bold"), background=palette.panel)
         style.configure("Status.TLabel", font=(FONT, 9), foreground=palette.muted)
         style.configure("Accent.TLabel", font=(FONT, 9, "bold"), background=palette.panel, foreground=palette.accent)
         style.configure("Warning.TLabel", background=palette.panel, foreground=palette.warning)
@@ -109,6 +112,13 @@ class App:
         style.map("Primary.TButton", foreground=[("disabled", palette.muted), ("!disabled", palette.on_accent)])
         style.map("Apple.TButton", foreground=[("disabled", palette.muted)])
         self.button_surfaces(style)
+        card = f"{self.theme}.card.surface"
+        if card not in self.skins:
+            card_image = ImageTk.PhotoImage(rounded_surface(palette.panel, palette.line, size=34, radius=12),
+                                            master=self.root)
+            style.element_create(card, "image", card_image, border=14, sticky="nswe")
+            self.skins[card] = card_image
+        style.layout("Card.TFrame", [(card, {"sticky": "nswe"})])
         style.configure("Horizontal.TProgressbar", background=palette.accent, troughcolor=palette.raised,
                         bordercolor=palette.raised, lightcolor=palette.accent, darkcolor=palette.accent, thickness=6)
         for field in ("TEntry", "TCombobox"):
@@ -123,8 +133,8 @@ class App:
         self.root.option_add("*TCombobox*Listbox.selectBackground", palette.selection)
         self.root.option_add("*TCombobox*Listbox.selectForeground", palette.text)
         style.configure("Treeview", background=palette.panel, fieldbackground=palette.panel, foreground=palette.text,
-                        rowheight=34, borderwidth=1, bordercolor=palette.line, relief="flat",
-                        lightcolor=palette.line, darkcolor=palette.line)
+                        rowheight=37, borderwidth=0, bordercolor=palette.panel, relief="flat",
+                        lightcolor=palette.panel, darkcolor=palette.panel)
         style.configure("Treeview.Heading", background=palette.raised, foreground=palette.muted, font=(FONT, 9, "bold"),
                         padding=(9, 7), borderwidth=0)
         style.map("Treeview", background=[("selected", palette.selection)], foreground=[("selected", palette.text)],
@@ -136,7 +146,7 @@ class App:
             style.map(name, background=[("active", background)], foreground=[("disabled", palette.muted)],
                       indicatorcolor=[("selected", palette.accent)])
         style.configure("Vertical.TScrollbar", background=palette.raised, troughcolor=palette.panel,
-                        bordercolor=palette.panel, arrowcolor=palette.muted, arrowsize=11,
+                        bordercolor=palette.panel, arrowcolor=palette.muted, arrowsize=8,
                         lightcolor=palette.raised, darkcolor=palette.raised, gripcount=0)
 
     def button_surfaces(self, style):
@@ -177,12 +187,12 @@ class App:
         self.root.configure(background=palette.background)
         self.title_bar()
         self.theme_button.configure(text="Tema chiaro" if self.theme == "dark" else "Tema scuro")
-        self.values.configure(bg=palette.inset, fg=palette.text, highlightbackground=palette.line,
+        self.values.configure(bg=palette.panel, fg=palette.text, highlightbackground=palette.line,
                               highlightcolor=palette.accent, selectbackground=palette.selection)
         self.values.tag_configure("label", foreground=palette.muted)
         self.values.tag_configure("previous", foreground=palette.muted)
         for canvas in (self.current_canvas, self.match_canvas):
-            canvas.configure(background=palette.inset, highlightbackground=palette.line)
+            canvas.configure(background=palette.panel)
             self.redraw(canvas)
         self.files.tag_configure("saved", foreground=palette.good)
         self.render()
@@ -230,25 +240,28 @@ class App:
         ttk.Button(welcome_actions, text="Apri file", command=self.open_files).pack(side="left")
 
         self.body = body = ttk.Panedwindow(self.main_area, orient="horizontal")
-        left = ttk.Frame(body, style="Card.TFrame", padding=12, width=365)
-        right = ttk.Frame(body, style="Card.TFrame", padding=14, width=725)
+        left = ttk.Frame(body, style="Card.TFrame", padding=(13, 14), width=332)
+        right = ttk.Frame(body, width=748)
         body.add(left, weight=1)
-        body.add(right, weight=2)
+        body.add(right, weight=4)
         library_head = ttk.Frame(left, style="Panel.TFrame")
         library_head.pack(fill="x", pady=(0, 8))
         self.library_title = ttk.Label(library_head, text="Libreria", style="Section.TLabel")
         self.library_title.pack(side="left")
-        self.batch_button = ttk.Button(library_head, text="Cerca tutti", style="Compact.TButton", command=self.search_all)
-        self.batch_button.pack(side="right", padx=(3, 0))
-        self.selected_button = ttk.Button(library_head, text="Cerca selezionati", style="Compact.TButton",
+        self.apple_button = ttk.Button(library_head, text="Copertine Apple Books ▾", style="Apple.TButton", command=self.apple_menu)
+        self.apple_button.pack(side="right")
+        search_actions = ttk.Frame(left, style="Panel.TFrame")
+        search_actions.pack(fill="x", pady=(0, 9))
+        self.selected_button = ttk.Button(search_actions, text="Cerca selezionati", style="Compact.TButton",
                                           command=self.search_selected)
-        self.selected_button.pack(side="right")
-        self.apple_button = ttk.Button(left, text="Copertine Apple Books ▾", style="Apple.TButton", command=self.apple_menu)
-        self.apple_button.pack(anchor="w", pady=(0, 10))
+        self.selected_button.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.batch_button = ttk.Button(search_actions, text="Cerca tutti", style="Compact.TButton", command=self.search_all)
+        self.batch_button.pack(side="left", fill="x", expand=True)
         filters = ttk.Frame(left, style="Panel.TFrame")
         filters.pack(fill="x", pady=(0, 9))
         filters.columnconfigure(0, weight=1)
-        ttk.Label(filters, text="Filtra per titolo o file", style="PanelMuted.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(filters, text="Filtra per titolo o file", style="PanelMuted.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w")
         self.filter_entry = ttk.Entry(filters, textvariable=self.library_query, width=13)
         self.filter_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6), pady=(2, 0))
         ttk.Combobox(filters, textvariable=self.library_state, values=tuple(LIBRARY_FILTERS), width=13,
@@ -270,10 +283,10 @@ class App:
         shortcut.pack(side="bottom", anchor="w", before=table)
         self.library_count.pack(side="bottom", anchor="w", before=table, pady=(8, 0))
 
-        self.file_title = ttk.Label(right, text="Seleziona un file", style="Section.TLabel", wraplength=680)
-        self.file_title.pack(fill="x")
-        query_bar = ttk.Frame(right, style="Panel.TFrame")
-        query_bar.pack(fill="x", pady=(10, 8))
+        self.file_title = ttk.Label(right, text="Seleziona un file", style="Workspace.TLabel", wraplength=500)
+        self.file_title.pack(fill="x", padx=1, pady=(0, 9))
+        query_bar = ttk.Frame(right, style="Card.TFrame", padding=(13, 11))
+        query_bar.pack(fill="x", pady=(0, 11))
         query_bar.columnconfigure(0, weight=1)
         for column, (label, variable, width) in enumerate(
                 (("Titolo o serie", self.query, 27), ("Vol.", self.volume, 6), ("ISBN", self.isbn, 15))):
@@ -282,59 +295,72 @@ class App:
             entry.grid(row=1, column=column, sticky="ew", padx=(0, 8), pady=(2, 0))
             entry.bind("<Return>", lambda _: self.search_one())
         self.search_button = ttk.Button(query_bar, text="Cerca", command=self.search_one, style="Compact.TButton")
-        self.search_button.grid(row=1, column=3, sticky="ew")
-        store_bar = ttk.Frame(right, style="Panel.TFrame")
-        store_bar.pack(fill="x", pady=(0, 9))
-        self.store_buttons = [
-            ttk.Button(store_bar, text="Kobo ↗", style="Compact.TButton", command=lambda: self.open_store("Kobo")),
-            ttk.Button(store_bar, text="Amazon ↗", style="Compact.TButton", command=lambda: self.open_store("Amazon")),
-            ttk.Button(store_bar, text="Incolla link prodotto", style="Compact.TButton", command=self.link_product),
-            ttk.Button(store_bar, text="Carica copertina", style="Compact.TButton", command=self.local_image),
-        ]
-        for button in self.store_buttons:
-            button.pack(side="left", padx=(0, 6))
+        self.search_button.grid(row=1, column=3, sticky="ew", padx=(0, 6))
+        self.store_button = ttk.Button(query_bar, text="Altre azioni ▾", style="Compact.TButton", command=self.store_menu)
+        self.store_button.grid(row=1, column=4, sticky="ew")
 
-        grid, self.result_tree = self.tree(right, ("store", "title", "edition"),
-                                           ("Fonte", "Risultato", "Edizione / copertina"), (104, 220, 152),
-                                           "title", height=3)
-        grid.pack(fill="x")
-        right.bind("<Configure>", self.resize_detail)
+        workbench = ttk.Frame(right)
+        workbench.pack(fill="both", expand=True)
+        workbench.columnconfigure(0, weight=3, minsize=214, uniform="workbench")
+        workbench.columnconfigure(1, weight=5, minsize=322, uniform="workbench")
+        workbench.rowconfigure(0, weight=1)
+        results = ttk.Frame(workbench, style="Card.TFrame", padding=(13, 13))
+        results.grid(row=0, column=0, sticky="nsew", padx=(0, 9))
+        compare = ttk.Frame(workbench, style="Card.TFrame", padding=(13, 13))
+        compare.grid(row=0, column=1, sticky="nsew")
+        result_header = ttk.Frame(results, style="Panel.TFrame")
+        result_header.pack(fill="x", pady=(0, 10))
+        ttk.Label(result_header, text="Risultati", style="CardTitle.TLabel").pack(side="left")
+        self.result_count = ttk.Label(result_header, style="Accent.TLabel")
+        self.result_count.pack(side="right")
+        grid, self.result_tree = self.tree(results, ("title", "store"),
+                                           ("Titolo", "Fonte"), (120, 94), "title", height=3)
+        grid.pack(fill="both", expand=True)
         self.result_tree.bind("<<TreeviewSelect>>", self.on_result)
         self.result_tree.bind("<Double-1>", lambda _: self.source_page())
-        report_row = ttk.Frame(right, style="Panel.TFrame")
-        report_row.pack(fill="x", pady=(5, 6))
-        self.report = ttk.Label(report_row, text="", style="PanelMuted.TLabel", wraplength=420)
-        self.report.pack(side="left", fill="x", expand=True)
-        self.report.bind("<Configure>", lambda event: self.report.configure(wraplength=max(180, event.width)))
-        self.sources_button = ttk.Button(report_row, text="Dettagli fonti", style="Compact.TButton",
+        result_actions = ttk.Frame(results, style="Panel.TFrame")
+        result_actions.pack(side="bottom", fill="x", before=grid, pady=(8, 0))
+        self.sources_button = ttk.Button(result_actions, text="Dettagli fonti", style="Compact.TButton",
                                          command=self.source_details)
-        self.sources_button.pack(side="right", padx=(6, 0))
-        ttk.Frame(right, style="Divider.TFrame", height=1).pack(fill="x", pady=(1, 8))
-        self.detail = ttk.Frame(right, style="Panel.TFrame")
-        self.detail.pack(fill="both", expand=True)
-        for column, (label, style) in enumerate((("Attuale", "PanelMuted.TLabel"), ("Proposta", "Accent.TLabel"),
-                                                ("Metadati", "PanelMuted.TLabel"))):
-            ttk.Label(self.detail, text=label, style=style, font=(FONT, 9, "bold")).grid(
-                row=0, column=column, sticky="w", padx=(0, 10))
-        self.current_canvas = self.canvas(self.detail, 0)
-        self.match_canvas = self.canvas(self.detail, 1)
-        self.detail.rowconfigure(1, weight=1)
-        self.detail.columnconfigure(2, weight=1)
-        values = ttk.Frame(self.detail, style="Panel.TFrame")
-        values.grid(row=1, column=2, sticky="nsew", pady=(5, 0))
-        self.values = tk.Text(values, height=5, width=20, bg=palette.inset, fg=palette.text, font=(FONT, 10),
-                              relief="flat", wrap="word", highlightthickness=1, highlightbackground=palette.line,
-                              highlightcolor=palette.accent, selectbackground=palette.selection, padx=9, pady=6)
+        self.sources_button.pack(side="left")
+        self.source_button = ttk.Button(result_actions, text="Apri fonte ↗", style="Compact.TButton",
+                                        command=self.source_page)
+        self.source_button.pack(side="right")
+        self.report = ttk.Label(results, style="PanelMuted.TLabel", wraplength=180)
+        self.report.pack(side="bottom", fill="x", before=grid, pady=(7, 0))
+        ttk.Label(compare, text="Confronto", style="CardTitle.TLabel").pack(anchor="w")
+        self.edition_title = ttk.Label(compare, style="PanelMuted.TLabel", wraplength=260)
+        self.edition_title.pack(fill="x", pady=(2, 8))
+        covers = ttk.Frame(compare, style="Panel.TFrame")
+        covers.pack(fill="both", expand=True)
+        for column, (label, style) in enumerate((("Copertina attuale", "PanelMuted.TLabel"),
+                                                ("Copertina proposta", "Accent.TLabel"))):
+            ttk.Label(covers, text=label, style=style, font=(FONT, 9, "bold")).grid(
+                row=0, column=column, sticky="w", padx=(0, 7))
+            covers.columnconfigure(column, weight=1, uniform="covers")
+        covers.rowconfigure(1, weight=1)
+        self.current_canvas = self.canvas(covers, 0, mount="current")
+        self.match_canvas = self.canvas(covers, 1, mount="proposed")
+        meta_panel = ttk.Frame(compare, style="Panel.TFrame")
+        meta_panel.pack(fill="x", side="bottom", before=covers, pady=(9, 0))
+        ttk.Frame(meta_panel, style="Divider.TFrame", height=1).pack(fill="x", pady=(0, 6))
+        self.metadata_button = ttk.Button(meta_panel, text="Metadati ▾", style="Compact.TButton",
+                                          command=self.toggle_metadata)
+        self.metadata_button.pack(anchor="w")
+        self.metadata_values = values = ttk.Frame(meta_panel, style="Panel.TFrame")
+        values.pack(fill="x", pady=(4, 0))
+        root.bind("<Configure>", self.resize_workspace)
+        self.values = tk.Text(values, height=4, width=20, bg=palette.panel, fg=palette.text, font=(FONT, 10),
+                              relief="flat", wrap="word", highlightthickness=0, highlightbackground=palette.line,
+                              highlightcolor=palette.accent, selectbackground=palette.selection, padx=0, pady=1)
         self.values.tag_configure("label", foreground=palette.muted, font=(FONT, 9, "bold"), spacing1=6)
         self.values.tag_configure("previous", foreground=palette.muted, font=(FONT, 9))
         self.values.pack(side="left", fill="both", expand=True)
         scroll = ttk.Scrollbar(values, orient="vertical", command=self.values.yview)
         scroll.pack(side="right", fill="y")
         self.values.configure(yscrollcommand=scroll.set, state="disabled")
-        foot = ttk.Frame(right, style="Panel.TFrame")
-        foot.pack(fill="x", side="bottom", before=self.detail, pady=(10, 0))
-        self.source_button = ttk.Button(foot, text="Apri fonte ↗", command=self.source_page)
-        self.source_button.pack(side="left")
+        foot = ttk.Frame(right)
+        foot.pack(fill="x", side="bottom", before=workbench, pady=(10, 0))
         self.save_button = ttk.Button(foot, text="Rivedi e salva", command=self.review, style="Primary.TButton")
         self.save_button.pack(side="right")
         self.review_selected_button = ttk.Button(foot, text="Rivedi selezionati", command=self.review_selected)
@@ -346,11 +372,22 @@ class App:
         self.write_bar = ttk.Progressbar(shell, mode="determinate")
         self.render()
 
-    def resize_detail(self, event):
-        self.file_title.configure(wraplength=max(200, event.width - 32))
-        lines = 2 if event.height < 545 else 3
-        if int(self.result_tree.cget("height")) != lines:
-            self.result_tree.configure(height=lines)
+    def resize_workspace(self, event):
+        if event.widget is self.root and self.metadata_preference is None:
+            self.show_metadata(event.height >= 695)
+
+    def toggle_metadata(self):
+        self.metadata_preference = not self.metadata_values.winfo_manager()
+        self.show_metadata(self.metadata_preference)
+
+    def show_metadata(self, visible):
+        if visible == bool(self.metadata_values.winfo_manager()):
+            return
+        if visible:
+            self.metadata_values.pack(fill="x", pady=(4, 0))
+        else:
+            self.metadata_values.pack_forget()
+        self.metadata_button.configure(text="Metadati ▾" if visible else "Metadati ▸")
 
     @staticmethod
     def tree(parent, keys, headers, widths, grow, height=11, selectmode="browse"):
@@ -360,16 +397,26 @@ class App:
             tree.heading(key, text=title, anchor="w")
             tree.column(key, width=width, minwidth=55, stretch=key == grow)
         scroll = ttk.Scrollbar(container, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
         tree.pack(side="left", fill="both", expand=True)
+
+        def update_scroll(first, last):
+            scroll.set(first, last)
+            overflow = float(first) > 0 or float(last) < 1
+            if overflow and not scroll.winfo_manager():
+                scroll.pack(side="right", fill="y", before=tree)
+            elif not overflow and scroll.winfo_manager():
+                scroll.pack_forget()
+
+        tree.configure(yscrollcommand=update_scroll)
         return container, tree
 
-    def canvas(self, parent, column):
+    def canvas(self, parent, column, *, mount=None):
         palette = self.palette
-        canvas = tk.Canvas(parent, width=128, height=137, background=palette.inset, highlightbackground=palette.line,
-                           highlightthickness=1)
-        canvas.grid(row=1, column=column, sticky="ns", padx=(0, 10), pady=(5, 0))
+        canvas = tk.Canvas(parent, width=112 if mount else 128, height=112 if mount else 137,
+                           background=palette.panel if mount else palette.inset, highlightbackground=palette.line,
+                           highlightthickness=0 if mount else 1)
+        canvas.mount = mount
+        canvas.grid(row=1, column=column, sticky="nsew" if mount else "ns", padx=(0, 7 if mount else 10), pady=(5, 0))
         canvas.image = None
         canvas.art = None
         canvas.caption = ""
@@ -381,15 +428,25 @@ class App:
         if width < 10 or height < 10:
             return
         canvas.delete("all")
+        palette = self.palette
+        if getattr(canvas, "mount", None):
+            radius = 11
+            x1, y1, x2, y2 = 1, 1, width - 1, height - 1
+            points = (x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
+                      x2, y2 - radius, x2, y2, x2 - radius, y2, x1 + radius, y2,
+                      x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1)
+            canvas.create_polygon(points, smooth=True, fill=(palette.selection if canvas.mount == "proposed" else palette.inset),
+                                  outline=palette.line)
         if canvas.art is not None:
             art = canvas.art.copy()
-            art.thumbnail((width - 10, height - 10), Image.Resampling.LANCZOS)
+            margin = (8 if height < 180 else 12) if getattr(canvas, "mount", None) else 7
+            art.thumbnail((max(1, width - margin * 2), max(1, height - margin * 2)), Image.Resampling.LANCZOS)
             canvas.image = ImageTk.PhotoImage(art)
             canvas.create_image(width / 2, height / 2, image=canvas.image)
         else:
             canvas.image = None
             canvas.create_text(width / 2, height / 2, text=canvas.caption, width=width - 20,
-                               fill=self.palette.muted, font=(FONT, 9), justify="center")
+                               fill=palette.muted, font=(FONT, 9), justify="center")
 
     def picture(self, canvas, data, caption):
         key = (id(data), caption)
@@ -481,7 +538,6 @@ class App:
                 self.rows[ident] = row
                 self.files.insert("", "end", iid=ident, values=(path.name, row.status))
                 ids.append(ident)
-            self.library_title.configure(text=f"Libreria · {len(self.rows)}")
             self.apply_filter()
             detail = f"{len(ids)} file aggiunti." if ids else "Nessun nuovo file trovato."
             if skipped:
@@ -982,6 +1038,16 @@ class App:
         if query:
             webbrowser.open(catalogs.store_url(source, query))
 
+    def store_menu(self):
+        menu = tk.Menu(self.store_button, tearoff=False)
+        menu.add_command(label="Incolla link prodotto", command=self.link_product)
+        menu.add_command(label="Carica copertina dal computer", command=self.local_image)
+        menu.add_separator()
+        menu.add_command(label="Cerca su Kobo", command=lambda: self.open_store("Kobo"))
+        menu.add_command(label="Cerca su Amazon", command=lambda: self.open_store("Amazon"))
+        menu.tk_popup(self.store_button.winfo_rootx(),
+                      self.store_button.winfo_rooty() + self.store_button.winfo_height())
+
     def source_page(self):
         row = self.selected()
         url = row.current.fields.get("Web", "") if row and row.current else ""
@@ -1118,15 +1184,13 @@ class App:
                                     and any(self.eligible(ident) for ident in self.rows) else "disabled")
         self.search_button.configure(state="normal" if ready and self.active_id not in queued and
                                      self.eligible(self.active_id) else "disabled")
-        for button in self.store_buttons:
-            button.configure(state="normal" if ready else "disabled")
+        self.store_button.configure(state="normal" if ready else "disabled")
         if results:
             self.refreshing = True
             self.result_tree.delete(*self.result_tree.get_children())
             self.displayed = list(row.matches) if row else []
             for index, item in enumerate(self.displayed):
-                edition = " · ".join(filter(None, (item.fields.get("LanguageISO", "").upper(), item.cover_kind)))
-                self.result_tree.insert("", "end", iid=str(index), values=(item.source, item.fields.get("Title", ""), edition))
+                self.result_tree.insert("", "end", iid=str(index), values=(item.fields.get("Title", ""), item.source))
                 if row.current is item:
                     self.result_tree.selection_set(str(index))
             self.refreshing = False
@@ -1135,22 +1199,27 @@ class App:
         elif row and row.status == "Non supportato":
             report = "Questo formato non è supportato. Puoi aprire CBZ, ZIP di immagini ed EPUB."
         elif row and row.status == "Ricerca…":
-            report = f"Ricerca in corso · {len(row.matches)} proposte trovate"
+            report = "Ricerca in corso…"
         elif row and row.reports:
             unavailable = sum(bool(error) for _, error in row.reports.values())
             if row.matches:
-                report = f"Proposte: {len(row.matches)}"
+                report = f"Fonti non disponibili: {unavailable}" if unavailable else ""
             elif unavailable == len(row.reports):
                 report = "Le fonti non hanno risposto. Riprova o incolla un link prodotto."
             else:
                 report = "Nessuna proposta. Prova a correggere il titolo o cercare per ISBN."
-            if row.matches and unavailable:
-                report += f" · Fonti non disponibili: {unavailable}"
         else:
             report = "Cerca per titolo, volume o ISBN." if ready and not row.matches else ""
         self.report.configure(text=report, style="Warning.TLabel" if row and row.error else "PanelMuted.TLabel")
         self.sources_button.configure(state="normal" if row and row.reports else "disabled")
         item = row.current if row else None
+        self.result_count.configure(text=f"{len(row.matches)} proposte" if row and row.matches else "")
+        edition = ""
+        if row and row.local_cover:
+            edition = "Copertina caricata dal computer"
+        elif item:
+            edition = item.fields.get("Title", "") or item.source
+        self.edition_title.configure(text=edition or "Seleziona un risultato")
         self.source_button.configure(state="normal" if item and item.fields.get("Web") else "disabled")
         self.save_button.configure(state="normal" if ready and not self.writes and self.active_id not in self.searching
                                    and self.active_id not in queued else "disabled")
@@ -1168,6 +1237,9 @@ class App:
         proposals = self.proposal(row, item) if book else {}
         if row and row.local_cover:
             self.values.insert("end", "Copertina da file locale\n", "label")
+        elif item:
+            source = " · ".join(filter(None, (item.source, item.fields.get("LanguageISO", "").upper(), item.cover_kind)))
+            self.values.insert("end", source + "\n", "label")
         if book:
             for key, label in FIELDS.items():
                 if key == "Web":

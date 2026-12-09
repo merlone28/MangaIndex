@@ -42,11 +42,12 @@ def system_theme():
     return "dark"
 
 
-def rounded_surface(fill, stroke):
-    image = Image.new("RGBA", (90, 90))
+def rounded_surface(fill, stroke, *, size=21, radius=7):
+    side = size * 3
+    image = Image.new("RGBA", (side, side))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((1, 1, 88, 88), radius=22, fill=fill, outline=stroke, width=3)
-    return image.resize((21, 21), Image.Resampling.LANCZOS)
+    draw.rounded_rectangle((1, 1, side - 2, side - 2), radius=radius * 3, fill=fill, outline=stroke, width=3)
+    return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def brand_mark(size):
