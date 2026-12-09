@@ -248,7 +248,7 @@ class App:
         library_head.pack(fill="x", pady=(0, 8))
         self.library_title = ttk.Label(library_head, text="Libreria", style="Section.TLabel")
         self.library_title.pack(side="left")
-        self.apple_button = ttk.Button(library_head, text="Copertine Apple Books ▾", style="Apple.TButton", command=self.apple_menu)
+        self.apple_button = ttk.Button(library_head, text="Copertine rapide ▾", style="Apple.TButton", command=self.apple_menu)
         self.apple_button.pack(side="right")
         search_actions = ttk.Frame(left, style="Panel.TFrame")
         search_actions.pack(fill="x", pady=(0, 9))
@@ -723,8 +723,8 @@ class App:
         if not targets:
             return
         palette = self.palette
-        window, frame = self.dialog("Copertine Apple Books",
-                                    "Confronta le copertine e conferma quelle da incorporare nei file.")
+        window, frame = self.dialog("Copertine rapide",
+                                    "Confronta le copertine di Apple Books e conferma quelle da incorporare nei file.")
         window.minsize(850, 530)
         results_area = ttk.Frame(frame, style="Panel.TFrame")
         results_area.pack(fill="both", expand=True, pady=10)
@@ -909,7 +909,7 @@ class App:
                        if card["checked"].get() and card["image"] is not None]
             if not changes:
                 return
-            if messagebox.askyesno("Conferma copertine", f"Incorporare le copertine Apple Books in {len(changes)} file?",
+            if messagebox.askyesno("Conferma copertine", f"Incorporare le copertine selezionate in {len(changes)} file?",
                                    parent=window):
                 window.destroy()
                 self.save_changes(changes)

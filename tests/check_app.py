@@ -270,9 +270,10 @@ def checks(folder):
         previous = [path.read_bytes() for path in added[:3]]
         with patch.object(catalogs, "apple_books", side_effect=apple_result), \
                 patch.object(catalogs, "download_cover", return_value=art("yellow")):
+            assert app.apple_button.cget("text") == "Copertine rapide ▾"
             app.apple_quick(("1", "2", "3"))
             quick = next(child for child in root.winfo_children()
-                         if getattr(child, "title", lambda: "")() == "Copertine Apple Books")
+                         if getattr(child, "title", lambda: "")() == "Copertine rapide")
             save_covers = next(button for button in buttons(quick) if button.cget("text") == "Salva copertine selezionate")
             wait_until(root, lambda: "disabled" not in save_covers.state())
             checks_in_dialog = [item for item in widgets(quick) if isinstance(item, ttk.Checkbutton)]
