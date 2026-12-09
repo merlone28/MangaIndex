@@ -22,6 +22,13 @@ from library import FIELDS, IMAGES, MAX_IMAGE, OTHER, SUPPORTED, Book, image_byt
 FONT = "Segoe UI"
 PARALLEL_SEARCHES = 2
 WRITE_STATES = {"In coda", "Salvataggio…"}
+LIBRARY_FILTERS = {
+    "Tutti gli stati": None,
+    "Da cercare": {"Da cercare", "Lettura…"},
+    "Da rivedere": {"Da rivedere"},
+    "Salvati": {"Salvato"},
+    "Con problemi": {"Errore", "Nessuna proposta", "Non supportato"},
+}
 
 
 @dataclass
@@ -56,6 +63,7 @@ class App:
         self.closing = False
         self.refreshing = False
         self.preview_refresh = None
+        self.filter_job = None
         self.theme = system_theme()
         self.palette = PALETTES[self.theme]
         self.skins = {}
@@ -64,6 +72,8 @@ class App:
         self.query = tk.StringVar()
         self.volume = tk.StringVar()
         self.isbn = tk.StringVar()
+        self.library_query = tk.StringVar()
+        self.library_state = tk.StringVar(value="Tutti gli stati")
         self.style()
         self.build()
         self.root.after_idle(self.title_bar)
@@ -203,6 +213,7 @@ class App:
         root.dnd_bind("<<Drop>>", lambda event: self.add_paths(root.tk.splitlist(event.data)))
         root.bind("<Control-o>", lambda _: self.open_files())
         root.bind("<Control-Shift-O>", lambda _: self.open_folder())
+        root.bind("<Control-f>", self.focus_filter)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
         self.main_area = ttk.Frame(shell)
@@ -234,14 +245,30 @@ class App:
         self.selected_button.pack(side="right")
         self.apple_button = ttk.Button(left, text="Copertine Apple Books ▾", style="Apple.TButton", command=self.apple_menu)
         self.apple_button.pack(anchor="w", pady=(0, 10))
+        filters = ttk.Frame(left, style="Panel.TFrame")
+        filters.pack(fill="x", pady=(0, 9))
+        filters.columnconfigure(0, weight=1)
+        ttk.Label(filters, text="Filtra per titolo o file", style="PanelMuted.TLabel").grid(row=0, column=0, sticky="w")
+        self.filter_entry = ttk.Entry(filters, textvariable=self.library_query, width=13)
+        self.filter_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6), pady=(2, 0))
+        ttk.Combobox(filters, textvariable=self.library_state, values=tuple(LIBRARY_FILTERS), width=13,
+                     state="readonly").grid(row=1, column=1, sticky="ew", pady=(2, 0))
+        self.reset_filter = ttk.Button(filters, text="Azzera", style="Compact.TButton", width=6, command=self.clear_filter)
+        self.reset_filter.grid(row=1, column=2, padx=(5, 0))
+        self.filter_entry.bind("<Escape>", self.clear_filter)
+        self.library_query.trace_add("write", self.schedule_filter)
+        self.library_state.trace_add("write", self.schedule_filter)
         table, self.files = self.tree(left, ("name", "state"), ("File", "Stato"), (186, 98), "name",
                                       selectmode="extended")
         table.pack(fill="both", expand=True)
+        self.filter_empty = ttk.Label(table, text="Nessun file con questi filtri.", style="PanelMuted.TLabel")
         self.files.tag_configure("saved", foreground=palette.good)
         self.files.bind("<<TreeviewSelect>>", self.on_file)
         self.files.bind("<Control-a>", self.select_all_files)
-        ttk.Label(left, text="Ctrl o Maiusc + clic per selezionare più file\nCtrl+A per selezionare tutti",
-                  style="PanelMuted.TLabel").pack(anchor="w", pady=(10, 0))
+        self.library_count = ttk.Label(left, style="PanelMuted.TLabel")
+        shortcut = ttk.Label(left, text="Ctrl+A seleziona i file visibili", style="PanelMuted.TLabel")
+        shortcut.pack(side="bottom", anchor="w", before=table)
+        self.library_count.pack(side="bottom", anchor="w", before=table, pady=(8, 0))
 
         self.file_title = ttk.Label(right, text="Seleziona un file", style="Section.TLabel", wraplength=680)
         self.file_title.pack(fill="x")
@@ -274,9 +301,14 @@ class App:
         right.bind("<Configure>", self.resize_detail)
         self.result_tree.bind("<<TreeviewSelect>>", self.on_result)
         self.result_tree.bind("<Double-1>", lambda _: self.source_page())
-        self.report = ttk.Label(right, text="", style="PanelMuted.TLabel", wraplength=680)
-        self.report.pack(fill="x", pady=(5, 6))
-        self.report.bind("<Configure>", lambda event: self.report.configure(wraplength=max(240, event.width)))
+        report_row = ttk.Frame(right, style="Panel.TFrame")
+        report_row.pack(fill="x", pady=(5, 6))
+        self.report = ttk.Label(report_row, text="", style="PanelMuted.TLabel", wraplength=420)
+        self.report.pack(side="left", fill="x", expand=True)
+        self.report.bind("<Configure>", lambda event: self.report.configure(wraplength=max(180, event.width)))
+        self.sources_button = ttk.Button(report_row, text="Dettagli fonti", style="Compact.TButton",
+                                         command=self.source_details)
+        self.sources_button.pack(side="right", padx=(6, 0))
         ttk.Frame(right, style="Divider.TFrame", height=1).pack(fill="x", pady=(1, 8))
         self.detail = ttk.Frame(right, style="Panel.TFrame")
         self.detail.pack(fill="both", expand=True)
@@ -450,12 +482,15 @@ class App:
                 self.files.insert("", "end", iid=ident, values=(path.name, row.status))
                 ids.append(ident)
             self.library_title.configure(text=f"Libreria · {len(self.rows)}")
+            self.apply_filter()
             detail = f"{len(ids)} file aggiunti." if ids else "Nessun nuovo file trovato."
             if skipped:
                 detail += f" Cartelle inaccessibili: {len(skipped)}."
             self.status.configure(text=detail)
-            if not self.files.selection() and ids:
-                ident = next((value for value in ids if self.rows[value].status == "Da cercare"), ids[0])
+            visible = set(self.files.get_children())
+            added_visible = [ident for ident in ids if ident in visible]
+            if not self.files.selection() and added_visible:
+                ident = next((value for value in added_visible if self.rows[value].status == "Da cercare"), added_visible[0])
                 self.files.selection_set(ident)
                 self.files.focus(ident)
             self.render()
@@ -463,12 +498,66 @@ class App:
         self.start(find, complete)
 
     def set_state(self, ident, state):
+        if self.rows[ident].status == state:
+            return
         self.rows[ident].status = state
         self.files.set(ident, "state", state)
         self.files.item(ident, tags=("saved",) if state == "Salvato" else ())
+        if self.library_state.get() != "Tutti gli stati":
+            self.schedule_filter()
 
     def selected(self):
         return self.rows.get(self.active_id)
+
+    def focus_filter(self, _):
+        if self.rows:
+            self.filter_entry.focus_set()
+            self.filter_entry.selection_range(0, "end")
+        return "break"
+
+    def clear_filter(self, _=None):
+        self.library_query.set("")
+        self.library_state.set("Tutti gli stati")
+        return "break"
+
+    def schedule_filter(self, *_):
+        if self.filter_job is None:
+            self.filter_job = self.root.after_idle(self.apply_filter)
+
+    def apply_filter(self):
+        self.filter_job = None
+        terms = catalogs.normalized(self.library_query.get()).split()
+        states = LIBRARY_FILTERS[self.library_state.get()]
+        visible = []
+        for ident, row in self.rows.items():
+            if states is not None and row.status not in states:
+                continue
+            if terms:
+                metadata = row.book.metadata if row.book else {}
+                text = catalogs.normalized(" ".join((row.path.name, metadata.get("Title", ""), metadata.get("Series", ""))))
+                if not all(term in text for term in terms):
+                    continue
+            visible.append(ident)
+        current = self.files.get_children()
+        if tuple(visible) != current:
+            keep = set(visible)
+            hidden = [ident for ident in current if ident not in keep]
+            if hidden:
+                self.files.selection_remove(hidden)
+                self.files.detach(*hidden)
+            remaining = set(current) & keep
+            for index, ident in enumerate(visible):
+                if ident not in remaining:
+                    self.files.move(ident, "", index)
+            if self.files.focus() not in keep:
+                self.files.focus(visible[0] if visible else "")
+            self.on_file(None)
+        else:
+            self.render()
+        if self.rows and not visible:
+            self.filter_empty.place(relx=.5, rely=.45, anchor="center")
+        else:
+            self.filter_empty.place_forget()
 
     def select_all_files(self, _):
         self.files.selection_set(self.files.get_children())
@@ -494,6 +583,9 @@ class App:
                 variable.set(value)
             if row.book is None and not row.error and row.status == "Da cercare":
                 self.load(ident)
+        else:
+            for variable in (self.query, self.volume, self.isbn):
+                variable.set("")
         self.render(results=True)
 
     def load(self, ident, then=None):
@@ -551,13 +643,17 @@ class App:
             self.render()
             return
         self.remember_query()
-        self.enqueue(self.rows)
+        self.enqueue(self.files.get_children())
 
     def apple_menu(self):
         menu = tk.Menu(self.apple_button, tearoff=False)
         selection = self.files.selection()
+        visible = self.files.get_children()
         menu.add_command(label=f"File selezionati ({len(selection)})", command=lambda: self.apple_quick(selection),
                          state="normal" if any(self.eligible(ident) for ident in selection) else "disabled")
+        if len(visible) != len(self.rows):
+            menu.add_command(label=f"File visibili ({len(visible)})", command=lambda: self.apple_quick(visible),
+                             state="normal" if any(self.eligible(ident) for ident in visible) else "disabled")
         menu.add_command(label="Tutti i file della libreria", command=lambda: self.apple_quick(self.rows))
         menu.tk_popup(self.apple_button.winfo_rootx(),
                       self.apple_button.winfo_rooty() + self.apple_button.winfo_height())
@@ -597,6 +693,8 @@ class App:
         ttk.Button(footer, text="Chiudi", command=window.destroy).pack(side="right", padx=(0, 8))
         reset_button = ttk.Button(footer, text="Deseleziona tutte", style="Compact.TButton")
         reset_button.pack(side="right", padx=(0, 8))
+        recommend_button = ttk.Button(footer, text="Seleziona consigliate", style="Compact.TButton")
+        recommend_button.pack(side="right", padx=(0, 6))
         cards = {}
         futures = []
         completed = 0
@@ -612,6 +710,9 @@ class App:
             count = sum(card["checked"].get() and card["image"] is not None for card in cards.values())
             counter.configure(text=f"Ricerca {completed}/{len(targets)}  ·  Selezionate: {count}")
             save_button.configure(state="normal" if count and completed == len(targets) else "disabled")
+            recommend_button.configure(state="normal" if any(card.get("recommended") and card["image"]
+                                                              for card in cards.values()) else "disabled")
+            reset_button.configure(state="normal" if count else "disabled")
             search_progress.configure(value=completed)
 
         def cover_data(match):
@@ -663,6 +764,7 @@ class App:
             card["generation"] += 1
             version = card["generation"]
             card["image"] = None
+            card["recommended"] = False
             card["checked"].set(False)
             card["check"].configure(state="disabled")
             self.picture(card["after"], None, "Caricamento…")
@@ -682,6 +784,7 @@ class App:
 
         def show_cover(card, image, confidence, *, preselect):
             card["image"] = image
+            card["recommended"] = confidence
             self.picture(card["after"], image, "Immagine non disponibile")
             card["checked"].set(bool(image and confidence and preselect))
             card["check"].configure(state="normal" if image else "disabled")
@@ -739,6 +842,12 @@ class App:
                 card["checked"].set(False)
             update_footer()
 
+        def recommend():
+            for card in cards.values():
+                if card.get("recommended") and card["image"] is not None:
+                    card["checked"].set(True)
+            update_footer()
+
         def save():
             changes = [(ident, card["book"], {}, card["image"]) for ident, card in cards.items()
                        if card["checked"].get() and card["image"] is not None]
@@ -758,6 +867,7 @@ class App:
 
         window.bind("<Destroy>", cleanup)
         reset_button.configure(command=reset)
+        recommend_button.configure(command=recommend)
         save_button.configure(command=save)
         update_footer()
         for ident, target in targets.items():
@@ -878,6 +988,19 @@ class App:
         if url.startswith("https://"):
             webbrowser.open(url)
 
+    def source_details(self):
+        row = self.selected()
+        if not row or not row.reports:
+            return
+        window, frame = self.dialog("Dettagli della ricerca", row.path.name)
+        listing = ttk.Frame(frame, style="Card.TFrame", padding=(12, 8))
+        listing.pack(fill="x", pady=10)
+        for index, (source, (count, error)) in enumerate(row.reports.items()):
+            ttk.Label(listing, text=source, style="Accent.TLabel").grid(row=index, column=0, sticky="nw", padx=(0, 12), pady=4)
+            ttk.Label(listing, text=error or f"Risultati: {count}", style="Panel.TLabel",
+                      wraplength=480).grid(row=index, column=1, sticky="w", pady=4)
+        ttk.Button(frame, text="Chiudi", command=window.destroy).pack(anchor="e")
+
     def link_product(self):
         row = self.selected()
         ident = self.active_id
@@ -980,10 +1103,15 @@ class App:
             self.welcome.place(relx=.5, rely=.46, anchor="center")
         self.file_title.configure(text=row.path.stem if row else "Seleziona un file")
         queued = set(self.batch)
-        self.batch_button.configure(text="Ferma coda" if self.batch else "Cerca tutti",
-                                    state="normal" if self.batch or any(self.eligible(ident) for ident in self.rows)
+        visible = self.files.get_children()
+        filtered = bool(self.library_query.get().strip() or self.library_state.get() != "Tutti gli stati")
+        search_label = "Cerca visibili" if filtered else "Cerca tutti"
+        self.batch_button.configure(text="Ferma coda" if self.batch else search_label,
+                                    state="normal" if self.batch or any(self.eligible(ident) for ident in visible)
                                     else "disabled")
         selection = self.files.selection()
+        self.library_count.configure(text=f"{len(visible)} di {len(self.rows)} file · Selezionati: {len(selection)}")
+        self.reset_filter.configure(state="normal" if filtered else "disabled")
         self.selected_button.configure(state="normal" if any(ident not in queued and self.eligible(ident)
                                                              for ident in selection) else "disabled")
         self.apple_button.configure(state="normal" if not self.writes and not self.searching and not self.batch
@@ -1006,21 +1134,30 @@ class App:
             report = row.error
         elif row and row.status == "Non supportato":
             report = "Questo formato non è supportato. Puoi aprire CBZ, ZIP di immagini ed EPUB."
-        elif row and row.reports:
-            messages = [f"{source} · {count}" if not error else f"{source} · {error}"
-                        for source, (count, error) in row.reports.items()]
-            report = "  |  ".join(messages)
         elif row and row.status == "Ricerca…":
-            report = "Ricerca nelle quattro fonti…"
+            report = f"Ricerca in corso · {len(row.matches)} proposte trovate"
+        elif row and row.reports:
+            unavailable = sum(bool(error) for _, error in row.reports.values())
+            if row.matches:
+                report = f"Proposte: {len(row.matches)}"
+            elif unavailable == len(row.reports):
+                report = "Le fonti non hanno risposto. Riprova o incolla un link prodotto."
+            else:
+                report = "Nessuna proposta. Prova a correggere il titolo o cercare per ISBN."
+            if row.matches and unavailable:
+                report += f" · Fonti non disponibili: {unavailable}"
         else:
-            report = ""
+            report = "Cerca per titolo, volume o ISBN." if ready and not row.matches else ""
         self.report.configure(text=report, style="Warning.TLabel" if row and row.error else "PanelMuted.TLabel")
+        self.sources_button.configure(state="normal" if row and row.reports else "disabled")
         item = row.current if row else None
         self.source_button.configure(state="normal" if item and item.fields.get("Web") else "disabled")
         self.save_button.configure(state="normal" if ready and not self.writes and self.active_id not in self.searching
                                    and self.active_id not in queued else "disabled")
-        self.review_selected_button.configure(state="normal" if not self.writes and len(selection) > 1 and any(
-            self.reviewable(ident) for ident in selection) else "disabled")
+        batch_review = not self.writes and len(selection) > 1 and any(self.reviewable(ident) for ident in selection)
+        self.save_button.configure(style="TButton" if batch_review else "Primary.TButton")
+        self.review_selected_button.configure(state="normal" if batch_review else "disabled",
+                                             style="Primary.TButton" if batch_review else "TButton")
         self.picture(self.current_canvas, book.cover if book else None, "Nessuna copertina")
         if row and row.local_cover:
             self.picture(self.match_canvas, row.local_cover, "")
@@ -1128,6 +1265,7 @@ class App:
         palette = self.palette
         batches = {ident: list(self.rows[ident].matches) or [None] for ident in identities}
         approved = {}
+        skipped = set()
         active = None
         preview = None
         window, frame = self.dialog("Revisione dei file selezionati",
@@ -1173,13 +1311,17 @@ class App:
         cover_box.pack(side="left")
         actions = ttk.Frame(panel, style="Panel.TFrame")
         actions.pack(fill="x", pady=(8, 0))
-        approve_button = ttk.Button(actions, text="Approva questo file")
+        approve_button = ttk.Button(actions, text="Approva e continua")
         approve_button.pack(side="left", padx=(0, 6))
-        remove_button = ttk.Button(actions, text="Togli approvazione")
+        skip_button = ttk.Button(actions, text="Salta file", style="Compact.TButton")
+        skip_button.pack(side="left", padx=(0, 6))
+        remove_button = ttk.Button(actions, text="Togli approvazione", style="Compact.TButton")
         remove_button.pack(side="left")
         footer = ttk.Frame(frame)
         footer.pack(fill="x")
         ttk.Button(footer, text="Chiudi", command=window.destroy).pack(side="left")
+        counter = ttk.Label(footer, style="Muted.TLabel")
+        counter.pack(side="left", padx=12)
         save_button = ttk.Button(footer, text="Salva file approvati", style="Primary.TButton")
         save_button.pack(side="right")
 
@@ -1200,6 +1342,8 @@ class App:
                 ("!disabled" in metadata_box.state() and metadata_flag.get()) or (ready and cover_flag.get()))
                 and (not cover_flag.get() or ready) else "disabled")
             remove_button.configure(state="normal" if active in approved else "disabled")
+            skip_button.configure(state="normal" if active not in skipped else "disabled")
+            counter.configure(text=f"Approvati: {len(approved)} di {len(identities)} · Saltati: {len(skipped)}")
             save_button.configure(state="normal" if approved else "disabled",
                                   text=f"Salva {len(approved)} file approvati" if approved else "Salva file approvati")
 
@@ -1220,6 +1364,7 @@ class App:
         def invalidate():
             if active is not None:
                 approved.pop(active, None)
+                skipped.discard(active)
                 files.set(active, "approval", "Da rivedere")
             buttons()
 
@@ -1273,7 +1418,26 @@ class App:
             cover = preview if cover_flag.get() else None
             if values or cover:
                 approved[active] = (selector.current(), values, cover)
+                skipped.discard(active)
                 files.set(active, "approval", "Approvato")
+                advance()
+
+        def skip():
+            approved.pop(active, None)
+            skipped.add(active)
+            files.set(active, "approval", "Saltato")
+            advance()
+
+        def advance():
+            index = identities.index(active)
+            next_ident = next((ident for ident in identities[index + 1:] + identities[:index]
+                               if ident not in approved and ident not in skipped), None)
+            if next_ident is not None:
+                files.selection_set(next_ident)
+                files.focus(next_ident)
+                files.see(next_ident)
+                on_file()
+            else:
                 buttons()
 
         def save():
@@ -1297,6 +1461,7 @@ class App:
         metadata_box.configure(command=invalidate)
         cover_box.configure(command=invalidate)
         approve_button.configure(command=approve)
+        skip_button.configure(command=skip)
         remove_button.configure(command=invalidate)
         save_button.configure(command=save)
         files.selection_set(identities[0])

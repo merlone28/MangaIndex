@@ -194,15 +194,19 @@ def checks(folder):
             window = next(child for child in root.winfo_children() if isinstance(child, type(root)) is False
                           and getattr(child, "title", lambda: "")() == "Revisione dei file selezionati")
             review_tree = next(widget for widget in widgets(window) if isinstance(widget, ttk.Treeview))
-            approve = next(button for button in buttons(window) if button.cget("text") == "Approva questo file")
+            approve = next(button for button in buttons(window) if button.cget("text") == "Approva e continua")
             wait_until(root, lambda: "disabled" not in approve.state())
             approve.invoke()
             assert review_tree.set("1", "approval") == "Approvato"
-            review_tree.selection_set("2")
+            assert review_tree.selection() == ("2",)
             wait_until(root, lambda: ("disabled" not in approve.state()
                                       and review_tree.set("2", "approval") == "Da rivedere"))
             approve.invoke()
             wait_until(root, lambda: review_tree.set("2", "approval") == "Approvato")
+            assert review_tree.selection() == ("3",)
+            skip = next(button for button in buttons(window) if button.cget("text") == "Salta file")
+            skip.invoke()
+            assert review_tree.set("3", "approval") == "Saltato"
             save_batch = next(button for button in buttons(window) if button.cget("text") == "Salva 2 file approvati")
             with patch("app.messagebox.askyesno", return_value=False):
                 save_batch.invoke()
@@ -230,6 +234,29 @@ def checks(folder):
             app.batch_button.invoke()
             wait_until(root, lambda: not app.searching and not app.batch)
             assert sorted(calls) == ["1", "2", "3", "4", "5"]
+            app.library_query.set("Vol 04")
+            wait_until(root, lambda: app.files.get_children() == ("3",))
+            assert app.batch_button.cget("text") == "Cerca visibili"
+            app.select_all_files(None)
+            assert app.files.selection() == ("3",)
+            assert app.library_count.cget("text") == "1 di 5 file · Selezionati: 1"
+            calls.clear()
+            app.batch_button.invoke()
+            wait_until(root, lambda: not app.searching and not app.batch)
+            assert calls == ["4"]
+            app.library_state.set("Salvati")
+            wait_until(root, lambda: not app.files.get_children())
+            assert app.filter_empty.winfo_ismapped()
+            app.clear_filter()
+            wait_until(root, lambda: len(app.files.get_children()) == 5)
+            assert not app.filter_empty.winfo_ismapped()
+            app.files.selection_set("3")
+            app.files.focus("3")
+            wait_until(root, lambda: app.active_id == "3")
+            app.sources_button.invoke()
+            sources = next(child for child in root.winfo_children()
+                           if getattr(child, "title", lambda: "")() == "Dettagli della ricerca")
+            sources.destroy()
         print("Selezione parziale, due ricerche simultanee e salvataggio dei soli file approvati verificati.", flush=True)
 
         def apple_result(title, volume, isbn):
@@ -249,6 +276,12 @@ def checks(folder):
             save_covers = next(button for button in buttons(quick) if button.cget("text") == "Salva copertine selezionate")
             wait_until(root, lambda: "disabled" not in save_covers.state())
             checks_in_dialog = [item for item in widgets(quick) if isinstance(item, ttk.Checkbutton)]
+            assert [item.instate(["selected"]) for item in checks_in_dialog] == [True, True, False]
+            deselect = next(button for button in buttons(quick) if button.cget("text") == "Deseleziona tutte")
+            recommend = next(button for button in buttons(quick) if button.cget("text") == "Seleziona consigliate")
+            deselect.invoke()
+            assert not any(item.instate(["selected"]) for item in checks_in_dialog)
+            recommend.invoke()
             assert [item.instate(["selected"]) for item in checks_in_dialog] == [True, True, False]
             assert all(path.read_bytes() == before for path, before in zip(added, previous))
             with patch("app.messagebox.askyesno", return_value=True):

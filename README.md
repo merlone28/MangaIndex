@@ -7,9 +7,9 @@ ZIP di immagini ed EPUB.
 
 Apri `dist\MangaIndex.exe`. L'eseguibile è autonomo.
 
-1. Apri o trascina file e cartelle. Puoi selezionare più file con Ctrl, Maiusc o Ctrl+A.
-2. Usa **Cerca selezionati** o **Cerca tutti**. Apple Books compare come prima fonte quando restituisce risultati.
-3. Rivedi le proposte e conferma i file da aggiornare. L'app mostra l'avanzamento e aggiorna gli originali senza creare file .bak.
+1. Apri o trascina file e cartelle. Filtra la libreria per titolo, nome file o stato. Usa Ctrl+F per aprire il filtro e Ctrl+A nella libreria per selezionare i file visibili.
+2. Usa **Cerca selezionati** o **Cerca tutti**. Con un filtro attivo, **Cerca visibili** cerca solo nei file mostrati. Apple Books compare come prima fonte quando restituisce risultati. **Dettagli fonti** mostra le risposte dei singoli cataloghi.
+3. Usa **Rivedi selezionati** per approvare o saltare un file e passare al successivo. Conferma il gruppo solo dopo la revisione. L'app mostra l'avanzamento e aggiorna gli originali senza creare file .bak.
 
 **Copertine Apple Books** apre la revisione rapida delle sole copertine per tutti i
 file o per quelli selezionati. Puoi scegliere un'edizione diversa o togliere la
